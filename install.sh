@@ -152,8 +152,12 @@ check_prereqs() {
   fi
   [[ -c /dev/net/tun ]] && ok "/dev/net/tun есть"
   # часы — TLS и OpenVPN чувствительны к времени
-  if command -v timedatectl >/dev/null && ! timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -q yes; then
-    warn "время не синхронизировано по NTP — TLS/renew может отвалиться. timedatectl set-ntp true"
+  if command -v timedatectl >/dev/null; then
+    local ntp_synced
+    ntp_synced="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
+    if [[ "$ntp_synced" != yes ]]; then
+      warn "время не синхронизировано по NTP — TLS/renew может отвалиться. timedatectl set-ntp true"
+    fi
   fi
   ok "архитектура: $(uname -m)"
 }
@@ -423,21 +427,31 @@ ssh_ports() {
 # ---------------------------------------------------------------------------
 detect_firewall() {
   # ufw / firewalld — структурные, ими управляем.
-  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -qi 'Status: active'; then
-    echo ufw; return
+  if command -v ufw >/dev/null; then
+    local ufw_status
+    ufw_status="$(ufw status 2>/dev/null || true)"
+    if [[ "${ufw_status,,}" == *"status: active"* ]]; then
+      echo ufw; return
+    fi
   fi
   if systemctl is-active --quiet firewalld 2>/dev/null; then
     echo firewalld; return
   fi
   # Свой ruleset: политика input=drop (Docker её не меняет) или сохранённые правила.
-  if command -v nft >/dev/null && nft -a list chains 2>/dev/null \
-       | grep -qE 'hook input .*policy drop'; then
-    echo nftables; return
+  if command -v nft >/dev/null; then
+    local nft_chains
+    nft_chains="$(nft -a list chains 2>/dev/null || true)"
+    if grep -qE 'hook input .*policy drop' <<< "$nft_chains"; then
+      echo nftables; return
+    fi
   fi
-  if command -v iptables >/dev/null \
-       && { iptables -S INPUT 2>/dev/null | grep -q '^-P INPUT DROP' \
-            || [[ -s /etc/iptables/rules.v4 ]]; }; then
-    echo iptables; return
+  if command -v iptables >/dev/null; then
+    local ipt_input
+    ipt_input="$(iptables -S INPUT 2>/dev/null || true)"
+    if grep -q '^-P INPUT DROP' <<< "$ipt_input" \
+         || [[ -s /etc/iptables/rules.v4 ]]; then
+      echo iptables; return
+    fi
   fi
   if command -v ufw >/dev/null; then echo ufw-inactive; return; fi
   echo none
